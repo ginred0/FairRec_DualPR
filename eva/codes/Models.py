@@ -246,7 +246,7 @@ class Stage1_Profile_Module(torch.nn.Module):
         # )
         
         # self.model = get_peft_model(self.Backbone, lora_config)
-        self.model.print_trainable_parameters()
+        # self.model.print_trainable_parameters()
         
         self.to(self.device)
    

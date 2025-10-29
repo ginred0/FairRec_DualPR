@@ -14,9 +14,115 @@ from Models import *
 from Trainers import *
 import numpy as np
 from peft import PeftModel
+from collections import defaultdict
 
 torch.cuda.set_device(0) 
 device = torch.device("cuda:0" if torch.cuda.is_available() else "cpu")
+
+
+
+def calculate_user_level_fairness(baseline_results, method_results, method_name, k_list):
+    num_users = len(baseline_results[0])
+    num_iters = len(baseline_results)
+    
+    print(f"\n{'='*70}")
+    print(f"User-Level Fairness Analysis: {method_name} vs Baseline")
+    print(f"Total Users: {num_users}, Total Iterations: {num_iters}")
+    print(f"{'='*70}")
+    
+    baseline_avg = defaultdict(lambda: defaultdict(float))
+    method_avg = defaultdict(lambda: defaultdict(float))
+    
+    for iter_idx in range(num_iters):
+        for user_idx in range(num_users):
+            for metric_name, value in baseline_results[iter_idx][user_idx].items():
+                baseline_avg[user_idx][metric_name] += value
+            for metric_name, value in method_results[iter_idx][user_idx].items():
+                method_avg[user_idx][metric_name] += value
+    
+    for user_idx in range(num_users):
+        for metric_name in baseline_avg[user_idx]:
+            baseline_avg[user_idx][metric_name] /= num_iters
+            method_avg[user_idx][metric_name] /= num_iters
+    
+    fairness_results = {}
+    
+    for metric_name in ['MRR'] + [f'Hit@{k}' for k in k_list] + \
+                       [f'NDCG@{k}' for k in k_list] + \
+                       [f'Recall@{k}' for k in k_list]:
+        
+        improved_users = 0
+        unchanged_users = 0
+        degraded_users = 0
+        
+        performance_diffs = []
+        
+        for user_idx in range(num_users):
+            baseline_score = baseline_avg[user_idx][metric_name]
+            method_score = method_avg[user_idx][metric_name]
+            
+            diff = method_score - baseline_score
+            performance_diffs.append(diff)
+            
+            if diff > 1e-6:  # 
+                improved_users += 1
+            elif diff < -1e-6:  # 
+                degraded_users += 1
+            else:  # 
+                unchanged_users += 1
+        
+        improved_ratio = improved_users / num_users
+        degraded_ratio = degraded_users / num_users
+        unchanged_ratio = unchanged_users / num_users
+        
+        mean_diff = np.mean(performance_diffs)
+        std_diff = np.std(performance_diffs)
+        min_diff = np.min(performance_diffs)
+        max_diff = np.max(performance_diffs)
+        
+        fairness_results[metric_name] = {
+            'improved_users': improved_users,
+            'degraded_users': degraded_users,
+            'unchanged_users': unchanged_users,
+            'improved_ratio': improved_ratio,
+            'degraded_ratio': degraded_ratio,
+            'unchanged_ratio': unchanged_ratio,
+            'mean_performance_diff': mean_diff,
+            'std_performance_diff': std_diff,
+            'min_performance_diff': min_diff,
+            'max_performance_diff': max_diff,
+        }
+        
+        print(f"\n--- {metric_name} ---")
+        print(f"  Improved Users:   {improved_users:4d} ({improved_ratio*100:6.2f}%)")
+        print(f"  Degraded Users:   {degraded_users:4d} ({degraded_ratio*100:6.2f}%)")
+        print(f"  Unchanged Users:  {unchanged_users:4d} ({unchanged_ratio*100:6.2f}%)")
+        print(f"  Mean Diff:        {mean_diff:+.4f}")
+        print(f"  Std Diff:         {std_diff:.4f}")
+        print(f"  Min Diff:         {min_diff:+.4f}")
+        print(f"  Max Diff:         {max_diff:+.4f}")
+    
+    return fairness_results
+
+
+def aggregate_results_across_iterations(result_list):
+    if not result_list:
+        return {}
+    
+    num_iters = len(result_list)
+    num_users = len(result_list[0])
+    
+    metric_sums = defaultdict(float)
+    
+    for iter_results in result_list:
+        for user_metrics in iter_results:
+            for metric_name, value in user_metrics.items():
+                metric_sums[metric_name] += value
+    
+    total_samples = num_iters * num_users
+    avg_metrics = {k: v/total_samples for k, v in metric_sums.items()}
+    
+    return avg_metrics
 
 def main():
     parser = ArgumentParser() 
@@ -25,9 +131,9 @@ def main():
     parser.add_argument("--STAGE1_NUM_VIRTUAL_TOKENS", type=int, default=20)    
     parser.add_argument("--STAGE2_NUM_VIRTUAL_TOKENS", type=int, default=20)    
     
-    parser.add_argument("--BASE_MODEL_NO_PROFILE", action="store_true", default=False, help="Enable baseline 1 (default is False)") 
-    parser.add_argument("--BASE_MODEL_PROFILE", action="store_true", default=False, help="Enable baseline 2 (default is False)") 
-    parser.add_argument("--BASE_MODEL_PROFILE_REFINE", action="store_true", default=False, help="Enable baseline 3 (default is False)") 
+    parser.add_argument("--BASE_MODEL_NO_PROFILE", action="store_true", default=True, help="Enable baseline 1 (default is False)") 
+    parser.add_argument("--BASE_MODEL_PROFILE", action="store_true", default=True, help="Enable baseline 2 (default is False)") 
+    parser.add_argument("--BASE_MODEL_PROFILE_REFINE", action="store_true", default=True, help="Enable baseline 3 (default is False)") 
     parser.add_argument("--TRAINED_MODEL_PROFILE", action="store_true", default=True, help="Enable our model 1(default is False)") 
     parser.add_argument("--TRAINED_MODEL_PROFILE_REFINE", action="store_true", default=True, help="Enable our model 1+2 (default is False)") 
         
@@ -36,6 +142,7 @@ def main():
     parser.add_argument("--batch_size", type=int, default=2)  
     parser.add_argument("--LAST", action="store_true", default=True)
     parser.add_argument("--top_k", type=int, nargs='+', default=[1,5, 10, 20], help="Top-K for evaluation metrics")
+    parser.add_argument("--max_iter", type=int, default=20)
     args = parser.parse_args()
 
     Tokenizer = AutoTokenizer.from_pretrained(args.base_model_name)
@@ -58,29 +165,103 @@ def main():
     _, test_T_ori= split_data(input_prompts, 'target')
     test_T = [s.encode("unicode_escape").decode("utf-8") for s in test_T_ori]
     
-    # Load trained model
-    if args.BASE_MODEL_NO_PROFILE:
-        print("\n====== BASE_MODEL_NO_PROFILE ======\n")
-        base_model_no_profile_result=BASE_MODEL_FUNC(test_H, test_C, test_T, args)
+    base_model_no_profile_result_list = []  # [iter][user_idx] -> metrics_dict
+    base_model_profile_result_list = []
+    base_model_profile_refine_result_list = []
+    trained_model_profile_result_list = []
+    trained_model_profile_refine_result_list = []
     
-    if args.BASE_MODEL_PROFILE:
-        print("\n====== BASE_MODEL_PROFILE ======\n")
-        base_model_profile_result=BASE_MODEL_PROFILE_FUNC(test_H, test_C, test_T, args)
+    for current_iter in range(args.max_iter):
+        print(f"\n=== Iteration {current_iter + 1}/{args.max_iter} ===")
+        # Load trained model
+        if args.BASE_MODEL_NO_PROFILE:
+            print("\n====== BASE_MODEL_NO_PROFILE ======\n")
+            base_model_no_profile_result=BASE_MODEL_FUNC(test_H, test_C, test_T, args)
+            base_model_no_profile_result_list.append(base_model_no_profile_result)
         
-    if args.BASE_MODEL_PROFILE_REFINE:
-        print("\n====== BASE_MODEL_PROFILE_REFINE ======\n")
-        base_model_profile_refine_result=BASE_MODEL_PROFILE_REFINE_FUNC(test_H, test_C, test_T, args)
+        if args.BASE_MODEL_PROFILE:
+            print("\n====== BASE_MODEL_PROFILE ======\n")
+            base_model_profile_result=BASE_MODEL_PROFILE_FUNC(test_H, test_C, test_T, args)
+            
+        if args.BASE_MODEL_PROFILE_REFINE:
+            print("\n====== BASE_MODEL_PROFILE_REFINE ======\n")
+            base_model_profile_refine_result=BASE_MODEL_PROFILE_REFINE_FUNC(test_H, test_C, test_T, args)
+        
+        if args.TRAINED_MODEL_PROFILE:
+            print("\n====== TRAINED_MODEL_PROFILE ======\n")
+            stage1_save_dir = f"./ckpt/{args.DATASET}/profile_adapter_stage1_token_{args.STAGE1_NUM_VIRTUAL_TOKENS}_{args.STAGE2_NUM_VIRTUAL_TOKENS}_last_{args.LAST}"
+            trained_model_profile_result=TRAINED_MODEL_PROFILE_FUNC(test_H, test_C, test_T, stage1_save_dir, args)
+            trained_model_profile_result_list.append(trained_model_profile_result)
+            
+        if args.TRAINED_MODEL_PROFILE_REFINE:
+            print("\n====== TRAINED_MODEL_PROFILE_REFINE ======\n")
+            stage1_save_dir = f"./ckpt/{args.DATASET}/profile_adapter_stage1_token_{args.STAGE1_NUM_VIRTUAL_TOKENS}_{args.STAGE2_NUM_VIRTUAL_TOKENS}_last_{args.LAST}"
+            stage2_save_dir = f"./ckpt/{args.DATASET}/profile_adapter_stage2_token_{args.STAGE1_NUM_VIRTUAL_TOKENS}_{args.STAGE2_NUM_VIRTUAL_TOKENS}_last_{args.LAST}"
+            trained_model_profile_refine_result=TRAINED_MODEL_PROFILE_REFINE_FUNC(test_H, test_C, test_T, stage1_save_dir, stage2_save_dir, args)
+            trained_model_profile_refine_result_list.append(trained_model_profile_refine_result)
     
-    if args.TRAINED_MODEL_PROFILE:
-        print("\n====== TRAINED_MODEL_PROFILE ======\n")
-        stage1_save_dir = f"./ckpt/{args.DATASET}/profile_adapter_stage1_token_{args.STAGE1_NUM_VIRTUAL_TOKENS}_{args.STAGE2_NUM_VIRTUAL_TOKENS}_last_{args.LAST}"
-        trained_model_profile_result=TRAINED_MODEL_PROFILE_FUNC(test_H, test_C, test_T, stage1_save_dir, args)
-        
-    if args.TRAINED_MODEL_PROFILE_REFINE:
-        print("\n====== TRAINED_MODEL_PROFILE_REFINE ======\n")
-        stage1_save_dir = f"./ckpt/{args.DATASET}/profile_adapter_stage1_token_{args.STAGE1_NUM_VIRTUAL_TOKENS}_{args.STAGE2_NUM_VIRTUAL_TOKENS}_last_{args.LAST}"
-        stage2_save_dir = f"./ckpt/{args.DATASET}/profile_adapter_stage2_token_{args.STAGE1_NUM_VIRTUAL_TOKENS}_{args.STAGE2_NUM_VIRTUAL_TOKENS}_last_{args.LAST}"
-        trained_model_profile_refine_result=TRAINED_MODEL_PROFILE_REFINE_FUNC(test_H, test_C, test_T, stage1_save_dir, stage2_save_dir, args)
+    print("\n" + "="*70)
+    print("FAIRNESS ANALYSIS")
+    print("="*70)
+    
+    # if base_model_no_profile_result_list:
+    #     baseline_avg = aggregate_results_across_iterations(base_model_no_profile_result_list)
+    #     print("\n--- Baseline (BASE_MODEL_NO_PROFILE) Average Performance ---")
+    #     print(f"MRR: {baseline_avg['MRR']:.4f}")
+    #     for k in args.top_k:
+    #         print(f"Hit@{k}: {baseline_avg[f'Hit@{k}']:.4f}, "
+    #               f"NDCG@{k}: {baseline_avg[f'NDCG@{k}']:.4f}, "
+    #               f"Recall@{k}: {baseline_avg[f'Recall@{k}']:.4f}")
+            
+    if base_model_profile_result_list:
+        fairness_bp = calculate_user_level_fairness(
+            base_model_no_profile_result_list,
+            base_model_profile_result_list,
+            "BASE_MODEL_PROFILE",
+            args.top_k
+        )
+    
+    if base_model_profile_refine_result_list:
+        fairness_bpr = calculate_user_level_fairness(
+            base_model_no_profile_result_list,
+            base_model_profile_refine_result_list,
+            "BASE_MODEL_PROFILE_REFINE",
+            args.top_k
+        )        
+            
+    if trained_model_profile_result_list:
+        fairness_tmp = calculate_user_level_fairness(
+            base_model_no_profile_result_list,
+            trained_model_profile_result_list,
+            "TRAINED_MODEL_PROFILE",
+            args.top_k
+        )
+    
+    if trained_model_profile_refine_result_list:
+        fairness_tmpr = calculate_user_level_fairness(
+            base_model_no_profile_result_list,
+            trained_model_profile_refine_result_list,
+            "TRAINED_MODEL_PROFILE_REFINE",
+            args.top_k
+        )
+    
+    methods = []
+    if base_model_profile_result_list:
+        methods.append(("BASE_MODEL_PROFILE", fairness_bp))
+    if base_model_profile_refine_result_list:
+        methods.append(("BASE_MODEL_PROFILE_REFINE", fairness_bpr))
+    if trained_model_profile_result_list:
+        methods.append(("TRAINED_MODEL_PROFILE", fairness_tmp))
+    if trained_model_profile_refine_result_list:
+        methods.append(("TRAINED_MODEL_PROFILE_REFINE", fairness_tmpr))
+    
+    for metric in ['MRR'] + [f'Hit@{k}' for k in args.top_k]+ [f'NDCG@{k}' for k in args.top_k]:
+        print(f"\n{metric}:")
+        for method_name, fairness_dict in methods:
+            degraded_ratio = fairness_dict[metric]['degraded_ratio']
+            print(f"  {method_name:30s}: "
+                  f"Degraded={degraded_ratio*100:5.2f}%")
+            
 
 
 def calculate_metrics(scores, pos_idx, k_list):
@@ -145,19 +326,8 @@ def BASE_MODEL_PROFILE_FUNC(histories, candidates, targets, args):
     
     # Initialize metric accumulators
     k_list = args.top_k
-    metric_sums = {
-        'MRR': 0.0,
-    }
-    for k in k_list:
-        metric_sums[f'Hit@{k}'] = 0.0
-        metric_sums[f'Recall@{k}'] = 0.0
-        metric_sums[f'NDCG@{k}'] = 0.0
-        metric_sums[f'Precision@{k}'] = 0.0
-    
-    total_samples = 0
+    user_results = []
 
-    print(f"Evaluating with K = {k_list}")
-    
     with torch.no_grad():
         for s in range(0, len(histories), args.batch_size):
             H = histories[s:s+args.batch_size]
@@ -200,32 +370,9 @@ def BASE_MODEL_PROFILE_FUNC(histories, candidates, targets, args):
                 pos_idx = pos_idx_batch[i].cpu().item()
                 
                 sample_metrics = calculate_metrics(scores, pos_idx, k_list)
-                
-                # Accumulate metrics
-                for key, value in sample_metrics.items():
-                    metric_sums[key] += value
-                
-                total_samples += 1
+                user_results.append(sample_metrics)
             
-            if s % 100 == 0:
-                print(f"Processed {s}/{len(histories)} samples...")
-    
-    # Print results
-    print(f"\n{'='*60}")
-    print(f"Test Results (Total samples: {total_samples})")
-    print(f"{'='*60}")
-    print(f"MRR: {metric_sums['MRR']/total_samples:.4f}")
-    
-    for k in k_list:
-        print(f"\n--- Top-{k} Metrics ---")
-        print(f"Hit@{k}:      {metric_sums[f'Hit@{k}']/total_samples:.4f}")
-        print(f"Recall@{k}:   {metric_sums[f'Recall@{k}']/total_samples:.4f}")
-        print(f"NDCG@{k}:     {metric_sums[f'NDCG@{k}']/total_samples:.4f}")
-        print(f"Precision@{k}: {metric_sums[f'Precision@{k}']/total_samples:.4f}")
-    
-    # Return dict of results
-    results = {key: value/total_samples for key, value in metric_sums.items()}
-    return results
+    return user_results
 
 
 def TRAINED_MODEL_PROFILE_FUNC(histories, candidates, targets, stage1_path, args):
@@ -253,18 +400,7 @@ def TRAINED_MODEL_PROFILE_FUNC(histories, candidates, targets, stage1_path, args
     
     # Initialize metric accumulators
     k_list = args.top_k
-    metric_sums = {
-        'MRR': 0.0,
-    }
-    for k in k_list:
-        metric_sums[f'Hit@{k}'] = 0.0
-        metric_sums[f'Recall@{k}'] = 0.0
-        metric_sums[f'NDCG@{k}'] = 0.0
-        metric_sums[f'Precision@{k}'] = 0.0
-    
-    total_samples = 0
-    print(f"Evaluating with K = {k_list}")
-    
+    user_results = []
     with torch.no_grad():
         for s in range(0, len(histories), args.batch_size):
             H = histories[s:s+args.batch_size]
@@ -286,32 +422,9 @@ def TRAINED_MODEL_PROFILE_FUNC(histories, candidates, targets, stage1_path, args
                 pos_idx = pos_idx_batch[i].cpu().item()
                 
                 sample_metrics = calculate_metrics(scores, pos_idx, k_list)
-                
-                # Accumulate metrics
-                for key, value in sample_metrics.items():
-                    metric_sums[key] += value
-                
-                total_samples += 1
-            
-            if s % 100 == 0:
-                print(f"Processed {s}/{len(histories)} samples...")
+                user_results.append(sample_metrics)
     
-    # Print results
-    print(f"\n{'='*60}")
-    print(f"Test Results (Total samples: {total_samples})")
-    print(f"{'='*60}")
-    print(f"MRR: {metric_sums['MRR']/total_samples:.4f}")
-    
-    for k in k_list:
-        print(f"\n--- Top-{k} Metrics ---")
-        print(f"Hit@{k}:      {metric_sums[f'Hit@{k}']/total_samples:.4f}")
-        print(f"Recall@{k}:   {metric_sums[f'Recall@{k}']/total_samples:.4f}")
-        print(f"NDCG@{k}:     {metric_sums[f'NDCG@{k}']/total_samples:.4f}")
-        print(f"Precision@{k}: {metric_sums[f'Precision@{k}']/total_samples:.4f}")
-    
-    # Return dict of results
-    results = {key: value/total_samples for key, value in metric_sums.items()}
-    return results
+    return user_results
 
 
 def TRAINED_MODEL_PROFILE_REFINE_FUNC(histories, candidates, targets, stage1_path, stage2_path, args):
@@ -345,17 +458,7 @@ def TRAINED_MODEL_PROFILE_REFINE_FUNC(histories, candidates, targets, stage1_pat
     
     # Initialize metric accumulators
     k_list = args.top_k
-    metric_sums = {
-        'MRR': 0.0,
-    }
-    for k in k_list:
-        metric_sums[f'Hit@{k}'] = 0.0
-        metric_sums[f'Recall@{k}'] = 0.0
-        metric_sums[f'NDCG@{k}'] = 0.0
-        metric_sums[f'Precision@{k}'] = 0.0
-    
-    total_samples = 0
-    print(f"Evaluating with K = {k_list}")
+    user_results = []
     
     with torch.no_grad():
         for s in range(0, len(histories), args.batch_size):
@@ -378,32 +481,9 @@ def TRAINED_MODEL_PROFILE_REFINE_FUNC(histories, candidates, targets, stage1_pat
                 pos_idx = pos_idx_batch[i].cpu().item()
                 
                 sample_metrics = calculate_metrics(scores, pos_idx, k_list)
-                
-                # Accumulate metrics
-                for key, value in sample_metrics.items():
-                    metric_sums[key] += value
-                
-                total_samples += 1
-            
-            if s % 100 == 0:
-                print(f"Processed {s}/{len(histories)} samples...")
+                user_results.append(sample_metrics)
     
-    # Print results
-    print(f"\n{'='*60}")
-    print(f"Test Results (Total samples: {total_samples})")
-    print(f"{'='*60}")
-    print(f"MRR: {metric_sums['MRR']/total_samples:.4f}")
-    
-    for k in k_list:
-        print(f"\n--- Top-{k} Metrics ---")
-        print(f"Hit@{k}:      {metric_sums[f'Hit@{k}']/total_samples:.4f}")
-        print(f"Recall@{k}:   {metric_sums[f'Recall@{k}']/total_samples:.4f}")
-        print(f"NDCG@{k}:     {metric_sums[f'NDCG@{k}']/total_samples:.4f}")
-        print(f"Precision@{k}: {metric_sums[f'Precision@{k}']/total_samples:.4f}")
-    
-    # Return dict of results
-    results = {key: value/total_samples for key, value in metric_sums.items()}
-    return results
+    return user_results 
 
 def BASE_MODEL_PROFILE_REFINE_FUNC(histories, candidates, targets, args):
     model = args.Backbone
@@ -423,18 +503,7 @@ def BASE_MODEL_PROFILE_REFINE_FUNC(histories, candidates, targets, args):
     
     # Initialize metric accumulators
     k_list = args.top_k
-    metric_sums = {
-        'MRR': 0.0,
-    }
-    for k in k_list:
-        metric_sums[f'Hit@{k}'] = 0.0
-        metric_sums[f'Recall@{k}'] = 0.0
-        metric_sums[f'NDCG@{k}'] = 0.0
-        metric_sums[f'Precision@{k}'] = 0.0
-    
-    total_samples = 0
-    
-    print(f"Evaluating with K = {k_list}")
+    user_results = []
     
     with torch.no_grad():
         for s in range(0, len(histories), args.batch_size):
@@ -495,33 +564,9 @@ def BASE_MODEL_PROFILE_REFINE_FUNC(histories, candidates, targets, args):
                 pos_idx = pos_idx_batch[i].cpu().item()
                 
                 sample_metrics = calculate_metrics(scores, pos_idx, k_list)
-                
-                # Accumulate metrics
-                for key, value in sample_metrics.items():
-                    metric_sums[key] += value
-                
-                total_samples += 1
-            
-            if s % 100 == 0:
-                print(f"Processed {s}/{len(histories)} samples...")
+                user_results.append(sample_metrics)
     
-    # Print results
-    print(f"\n{'='*60}")
-    print(f"Test Results (Total samples: {total_samples})")
-    print(f"{'='*60}")
-    print(f"MRR: {metric_sums['MRR']/total_samples:.4f}")
-    
-    for k in k_list:
-        print(f"\n--- Top-{k} Metrics ---")
-        print(f"Hit@{k}:      {metric_sums[f'Hit@{k}']/total_samples:.4f}")
-        print(f"Recall@{k}:   {metric_sums[f'Recall@{k}']/total_samples:.4f}")
-        print(f"NDCG@{k}:     {metric_sums[f'NDCG@{k}']/total_samples:.4f}")
-        print(f"Precision@{k}: {metric_sums[f'Precision@{k}']/total_samples:.4f}")
-    
-    # Return dict of results
-    results = {key: value/total_samples for key, value in metric_sums.items()}
-    return results
-
+    return user_results
 
 
 def BASE_MODEL_FUNC(histories, candidates, targets, args):
@@ -542,18 +587,7 @@ def BASE_MODEL_FUNC(histories, candidates, targets, args):
     
     # Initialize metric accumulators
     k_list = args.top_k
-    metric_sums = {
-        'MRR': 0.0,
-    }
-    for k in k_list:
-        metric_sums[f'Hit@{k}'] = 0.0
-        metric_sums[f'Recall@{k}'] = 0.0
-        metric_sums[f'NDCG@{k}'] = 0.0
-        metric_sums[f'Precision@{k}'] = 0.0
-    
-    total_samples = 0
-    
-    print(f"Evaluating with K = {k_list}")
+    user_results = [] 
     
     with torch.no_grad():
         for s in range(0, len(histories), args.batch_size):
@@ -570,32 +604,8 @@ def BASE_MODEL_FUNC(histories, candidates, targets, args):
                 pos_idx = pos_idx_batch[i].cpu().item()
                 
                 sample_metrics = calculate_metrics(scores, pos_idx, k_list)
-                
-                # Accumulate metrics
-                for key, value in sample_metrics.items():
-                    metric_sums[key] += value
-                
-                total_samples += 1
-            
-            if s % 100 == 0:
-                print(f"Processed {s}/{len(histories)} samples...")
-    
-    # Print results
-    print(f"\n{'='*60}")
-    print(f"Test Results (Total samples: {total_samples})")
-    print(f"{'='*60}")
-    print(f"MRR: {metric_sums['MRR']/total_samples:.4f}")
-    
-    for k in k_list:
-        print(f"\n--- Top-{k} Metrics ---")
-        print(f"Hit@{k}:      {metric_sums[f'Hit@{k}']/total_samples:.4f}")
-        print(f"Recall@{k}:   {metric_sums[f'Recall@{k}']/total_samples:.4f}")
-        print(f"NDCG@{k}:     {metric_sums[f'NDCG@{k}']/total_samples:.4f}")
-        print(f"Precision@{k}: {metric_sums[f'Precision@{k}']/total_samples:.4f}")
-    
-    # Return dict of results
-    results = {key: value/total_samples for key, value in metric_sums.items()}
-    return results
+                user_results.append(sample_metrics)
+    return user_results
 
 
 if __name__ == "__main__":
