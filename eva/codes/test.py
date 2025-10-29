@@ -30,6 +30,7 @@ def fairness_evaluations(backbone_hit_rate=None, hit_rate_list=None):
     assert backbone_hit_rate is not None or hit_rate_list is not None, "Either 'backbone_hit_rate' or 'hit_rate_list' must be provided"
     
     if backbone_hit_rate is not None and hit_rate_list is not None:
+ # This code snippet is preparing the optimizer for training the model.
         # No-loss fairness
         performance_disparity =list(map(lambda x, y: x - y, hit_rate_list, backbone_hit_rate))  
         performance_loss = [pf for pf in performance_disparity if pf < 0]

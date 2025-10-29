@@ -29,10 +29,26 @@ def Stage1_Train(
     neg_index = torch.tensor(neg_index, dtype=torch.long)
     ####################################################################################
     # optimizer params
+    # 
     peft_params = list(enc.model.prompt_encoder.parameters())
     optimizer = torch.optim.AdamW([
         {"params": peft_params,   "lr": args.lr_peft_stage1},
     ])
+    #lora
+    # optimizer = torch.optim.AdamW(
+    #     enc.model.parameters(),  # LoRA会自动过滤，只返回可训练参数
+    #     lr=args.lr_peft_stage1,
+    #     weight_decay=0.01,
+    #     betas=(0.9, 0.999)
+    # )
+    
+    # 添加学习率调度器
+    total_steps = args.epochs * (len(histories) // args.batch_size_stage1)
+    scheduler = CosineAnnealingLR(
+        optimizer,
+        T_max=total_steps,
+        eta_min=args.lr_peft_stage1 * 0.1
+    )
     enc.train()
     # ranker.score_head.train()
     # ranker.Backbone.eval()
@@ -76,6 +92,7 @@ def Stage1_Train(
             optimizer.zero_grad()
             loss.backward()
             optimizer.step()
+            scheduler.step()
             
             for name, param in enc.model.named_parameters():
                 if param.grad is not None:
@@ -121,7 +138,23 @@ def Stage2_Train(
     ])
     
     # Initialize the learning rate scheduler
-    scheduler = CosineAnnealingLR(optimizer, T_max=args.epochs)
+    # scheduler = CosineAnnealingLR(optimizer, T_max=args.epochs)
+    #lora 
+    # optimizer = torch.optim.AdamW(
+    #     enc.model.parameters(),  # LoRA自动过滤
+    #     lr=args.lr_peft_stage2,
+    #     weight_decay=0.01,
+    #     betas=(0.9, 0.999)
+    # )
+    
+    # 学习率调度器
+    total_steps = args.epochs * (len(histories) // args.batch_size_stage2)
+    scheduler = CosineAnnealingLR(
+        optimizer,
+        T_max=total_steps,
+        eta_min=args.lr_peft_stage2 * 0.1
+    )
+    
     enc.train()
     # fisher information
     adv_trainer = None

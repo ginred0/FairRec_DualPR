@@ -34,7 +34,7 @@ def main():
     parser.add_argument("--DATASET", type=str, default="steam")    
     parser.add_argument("--STAGE1_NUM_VIRTUAL_TOKENS", type=int, default=20)    
     parser.add_argument("--STAGE2_NUM_VIRTUAL_TOKENS", type=int, default=20)    
-    parser.add_argument("--STAGE1_ENABLE", action="store_true", default=False, help="Enable Stage 1 (default is False)") 
+    parser.add_argument("--STAGE1_ENABLE", action="store_true", default=True, help="Enable Stage 1 (default is False)") 
     parser.add_argument("--STAGE2_ENABLE", action="store_true", default=True, help="Enable Stage 2 (default is False)")     
     parser.add_argument("--TAU", type=float, default=1)  
     parser.add_argument("--base_model_name", type=str, default="meta-llama/Llama-3.2-1B-Instruct")        
@@ -44,11 +44,20 @@ def main():
     parser.add_argument("--lr_peft_stage1", type=float, default=1e-2) 
     parser.add_argument("--lr_peft_stage2", type=float, default=1e-2) 
     parser.add_argument("--AT_EPSILON", type=float, default=1) 
-    parser.add_argument("--AT_EMB_NAMES", type=str, default="prompt_encoder") #"embed_tokens,layer.0"
+    # parser.add_argument("--AT_EMB_NAMES", type=str, default="prompt_encoder") #"embed_tokens,layer.0"
+    parser.add_argument("--AT_EMB_NAMES", type=str, default="lora",
+                        help="""Target modules for adversarial training.
+                        Options:
+                        - "lora": All LoRA layers (recommended)
+                        - "lora_A,lora_B": LoRA weight matrices
+                        - "q_proj,v_proj": Specific projection layers
+                        - "default": All trainable parameters
+                        """)
     parser.add_argument("--AT_RATE", type=float, default=1.0) 
     parser.add_argument("--ALPHA_CE", type=float, default=1)  
     parser.add_argument("--LAST", action="store_true", default=True)   
     parser.add_argument("--seed", type=int, default=1, help="Random seed for reproducibility") # 2
+    parser.add_argument("--method", type=int, default=1, help="Random seed for reproducibility") # 2
     args = parser.parse_args()
     #
     set_seed(args.seed)
