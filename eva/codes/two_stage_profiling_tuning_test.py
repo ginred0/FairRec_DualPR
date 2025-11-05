@@ -6,7 +6,17 @@ def _bootstrap_visible_device():
 
     os.environ.setdefault("CUDA_DEVICE_ORDER", "PCI_BUS_ID")
     os.environ["CUDA_VISIBLE_DEVICES"] = str(ns.device_index)  
-
+    
+def set_seed(seed=42):
+    random.seed(seed)
+    np.random.seed(seed)
+    torch.manual_seed(seed)
+    torch.cuda.manual_seed(seed)
+    torch.cuda.manual_seed_all(seed)
+    torch.backends.cudnn.deterministic = True
+    torch.backends.cudnn.benchmark = False
+    print(f"Random seed set to {seed}")
+    
 _bootstrap_visible_device()
 import fire
 from argparse import ArgumentParser
@@ -15,6 +25,7 @@ from Trainers import *
 import numpy as np
 from peft import PeftModel
 from collections import defaultdict
+import pickle
 
 torch.cuda.set_device(0) 
 device = torch.device("cuda:0" if torch.cuda.is_available() else "cpu")
@@ -143,8 +154,10 @@ def main():
     parser.add_argument("--LAST", action="store_true", default=True)
     parser.add_argument("--top_k", type=int, nargs='+', default=[1,5, 10, 20], help="Top-K for evaluation metrics")
     parser.add_argument("--max_iter", type=int, default=20)
+    parser.add_argument("--seed", type=int, default=1, help="Random seed for reproducibility") # 2
+    parser.add_argument("--history_len", type=int, default=5)
     args = parser.parse_args()
-
+    set_seed(args.seed)
     Tokenizer = AutoTokenizer.from_pretrained(args.base_model_name)
     if Tokenizer.pad_token_id is None:
         Tokenizer.pad_token = Tokenizer.eos_token
@@ -157,7 +170,7 @@ def main():
     
     # Load test data
     results_dir = f'./llm_results/{args.DATASET}/'
-    input_prompts = load_data_from_json(results_dir+'test_history10_candidate20_shuffle_sample_all.json')
+    input_prompts = load_data_from_json(results_dir+f'test_history{args.history_len}_candidate20_shuffle_sample_all.json')
     
     _, test_H = split_data_his(input_prompts, 'prompt') 
     _, test_C_ori = split_data(input_prompts, 'prompt')
@@ -182,11 +195,14 @@ def main():
         if args.BASE_MODEL_PROFILE:
             print("\n====== BASE_MODEL_PROFILE ======\n")
             base_model_profile_result=BASE_MODEL_PROFILE_FUNC(test_H, test_C, test_T, args)
+            base_model_profile_result_list.append(base_model_profile_result)
             
         if args.BASE_MODEL_PROFILE_REFINE:
             print("\n====== BASE_MODEL_PROFILE_REFINE ======\n")
             base_model_profile_refine_result=BASE_MODEL_PROFILE_REFINE_FUNC(test_H, test_C, test_T, args)
+            base_model_profile_refine_result_list.append(base_model_profile_refine_result)
         
+    
         if args.TRAINED_MODEL_PROFILE:
             print("\n====== TRAINED_MODEL_PROFILE ======\n")
             stage1_save_dir = f"./ckpt/{args.DATASET}/profile_adapter_stage1_token_{args.STAGE1_NUM_VIRTUAL_TOKENS}_{args.STAGE2_NUM_VIRTUAL_TOKENS}_last_{args.LAST}"
@@ -200,6 +216,13 @@ def main():
             trained_model_profile_refine_result=TRAINED_MODEL_PROFILE_REFINE_FUNC(test_H, test_C, test_T, stage1_save_dir, stage2_save_dir, args)
             trained_model_profile_refine_result_list.append(trained_model_profile_refine_result)
     
+    with open("./eva/results/base_model_results.pkl", "wb") as f:
+        pickle.dump({
+            "base_model_no_profile_result_list": base_model_no_profile_result_list,
+            "base_model_profile_result_list": base_model_profile_result_list,
+            "base_model_profile_refine_result_list": base_model_profile_refine_result_list
+        }, f)
+                
     print("\n" + "="*70)
     print("FAIRNESS ANALYSIS")
     print("="*70)

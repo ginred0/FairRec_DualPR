@@ -7,6 +7,26 @@ def Stage1_Train(
     targets: List[str],
     args=None
 ):
+    valid_indices = []
+    
+    for i, (cands, tgt) in enumerate(zip(candidate, targets)):
+        try:
+            pos_idx = cands.index(tgt)
+            
+            neg_idx = [index for index, cand in enumerate(cands) if cand != tgt]
+            if len(neg_idx) != 19:
+                raise ValueError
+            
+            valid_indices.append(i)
+            
+        except ValueError as e:
+            continue
+    
+    histories = [histories[i] for i in valid_indices]
+    candidate = [candidate[i] for i in valid_indices]
+    targets = [targets[i] for i in valid_indices]
+    
+    
     enc = Stage1_Profile_Module(args.base_model_name,args.STAGE1_NUM_VIRTUAL_TOKENS,args.device,args.Backbone,args.Tokenizer)
     ranker = Z2SoftProfileLLM_Joint(args.device,args.Backbone,args.Tokenizer)
     
@@ -17,7 +37,6 @@ def Stage1_Train(
         try:
             pos_idx = cands.index(tgt)
         except:
-            pos_idx = cands.index(tgt)
             raise ValueError
         pos_index.append(pos_idx)   
     pos_index = torch.tensor(pos_index, dtype=torch.long)
@@ -108,6 +127,27 @@ def Stage2_Train(
     candidate: List[List[str]],
     targets: List[str], args=None
 ):
+    
+    valid_indices = []
+    
+    for i, (cands, tgt) in enumerate(zip(candidate, targets)):
+        try:
+            pos_idx = cands.index(tgt)
+            
+            neg_idx = [index for index, cand in enumerate(cands) if cand != tgt]
+            if len(neg_idx) != 19:
+                raise ValueError
+            
+            valid_indices.append(i)
+            
+        except ValueError as e:
+            continue
+        
+    histories = [histories[i] for i in valid_indices]
+    candidate = [candidate[i] for i in valid_indices]
+    targets = [targets[i] for i in valid_indices]
+    
+    
     enc = Stage2_Profile_Module(args.base_model_name,args.STAGE2_NUM_VIRTUAL_TOKENS,args.device,args.Backbone,args.Tokenizer)
     # tgt_enc = FrozenTextEncoder()
     ranker = Z2SoftProfileLLM_Joint(args.device,args.Backbone,args.Tokenizer)
@@ -217,7 +257,7 @@ def Stage2_Train(
                     adv_trainer.backup_grad()
                     adv_trainer.attack()
                     enc.model.zero_grad()
-                    U_hs,_,U_hs_last,_ = enc.encode_profile(H,Model_1=args.Model_1)
+                    U_hs,U_hs_ref,U_hs_last,U_hs_last_ref = enc.encode_profile(H,Model_1=args.Model_1)
                     if args.LAST:
                         score_mat= ranker.score_joint(H, U_hs_last, cand_batch)  # [B,K]
                     else:
@@ -237,8 +277,13 @@ def Stage2_Train(
                         # BPR: -log(sigmoid(pos - neg))
                         pair_loss = -torch.log(torch.sigmoid(pos_score - neg_scores) + 1e-10).mean()
                         losses.append(pair_loss)
-                    
-                    loss_at = torch.stack(losses).mean()
+                    at_cross_entropy_loss = torch.stack(losses).mean()
+                    #loss max I(Z;U)
+                    # retain_info_loss=infonce_loss(U_hs_last.squeeze(1), U_hs_last_ref.squeeze(1))
+                    at_retain_info_loss=infonce_loss(U_hs_last.squeeze(1), U_hs_last_ref.squeeze(1))
+            
+                    loss_at =at_cross_entropy_loss+ at_retain_info_loss * args.ALPHA_CE
+                    # loss_at = torch.stack(losses).mean()
             
                     loss_at.backward()
                     adv_trainer.restore_grad()
