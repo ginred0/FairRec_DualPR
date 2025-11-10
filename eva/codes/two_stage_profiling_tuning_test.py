@@ -184,6 +184,9 @@ def main():
     trained_model_profile_result_list = []
     trained_model_profile_refine_result_list = []
     
+    # with open("./eva/results/base_model_results.pkl", "rb") as f:
+    #     results = pickle.load(f)
+    
     for current_iter in range(args.max_iter):
         print(f"\n=== Iteration {current_iter + 1}/{args.max_iter} ===")
         # Load trained model
@@ -191,36 +194,40 @@ def main():
             print("\n====== BASE_MODEL_NO_PROFILE ======\n")
             base_model_no_profile_result=BASE_MODEL_FUNC(test_H, test_C, test_T, args)
             base_model_no_profile_result_list.append(base_model_no_profile_result)
-        
+            # base_model_no_profile_result_list = results["base_model_no_profile_result_list"]
         if args.BASE_MODEL_PROFILE:
             print("\n====== BASE_MODEL_PROFILE ======\n")
             base_model_profile_result=BASE_MODEL_PROFILE_FUNC(test_H, test_C, test_T, args)
             base_model_profile_result_list.append(base_model_profile_result)
-            
+            # base_model_profile_result_list = results["base_model_profile_result_list"]
         if args.BASE_MODEL_PROFILE_REFINE:
             print("\n====== BASE_MODEL_PROFILE_REFINE ======\n")
             base_model_profile_refine_result=BASE_MODEL_PROFILE_REFINE_FUNC(test_H, test_C, test_T, args)
             base_model_profile_refine_result_list.append(base_model_profile_refine_result)
+            # base_model_profile_refine_result_list = results["base_model_profile_refine_result_list"]
+
         
     
         if args.TRAINED_MODEL_PROFILE:
             print("\n====== TRAINED_MODEL_PROFILE ======\n")
-            stage1_save_dir = f"./ckpt/{args.DATASET}/profile_adapter_stage1_token_{args.STAGE1_NUM_VIRTUAL_TOKENS}_{args.STAGE2_NUM_VIRTUAL_TOKENS}_last_{args.LAST}"
+            stage1_save_dir = f"./ckpt/{args.DATASET}/{args.base_model_name}/profile_adapter_stage1_token_"+str(args.STAGE1_NUM_VIRTUAL_TOKENS)+"_"+str(args.STAGE2_NUM_VIRTUAL_TOKENS)+"_last_"+str(args.LAST)
             trained_model_profile_result=TRAINED_MODEL_PROFILE_FUNC(test_H, test_C, test_T, stage1_save_dir, args)
             trained_model_profile_result_list.append(trained_model_profile_result)
             
         if args.TRAINED_MODEL_PROFILE_REFINE:
             print("\n====== TRAINED_MODEL_PROFILE_REFINE ======\n")
-            stage1_save_dir = f"./ckpt/{args.DATASET}/profile_adapter_stage1_token_{args.STAGE1_NUM_VIRTUAL_TOKENS}_{args.STAGE2_NUM_VIRTUAL_TOKENS}_last_{args.LAST}"
-            stage2_save_dir = f"./ckpt/{args.DATASET}/profile_adapter_stage2_token_{args.STAGE1_NUM_VIRTUAL_TOKENS}_{args.STAGE2_NUM_VIRTUAL_TOKENS}_last_{args.LAST}"
+            stage1_save_dir = f"./ckpt/{args.DATASET}/{args.base_model_name}/profile_adapter_stage1_token_"+str(args.STAGE1_NUM_VIRTUAL_TOKENS)+"_"+str(args.STAGE2_NUM_VIRTUAL_TOKENS)+"_last_"+str(args.LAST)
+            stage2_save_dir = f"./ckpt/{args.DATASET}/{args.base_model_name}/profile_adapter_stage2_token_"+str(args.STAGE1_NUM_VIRTUAL_TOKENS)+"_"+str(args.STAGE2_NUM_VIRTUAL_TOKENS)+"_last_"+str(args.LAST)
             trained_model_profile_refine_result=TRAINED_MODEL_PROFILE_REFINE_FUNC(test_H, test_C, test_T, stage1_save_dir, stage2_save_dir, args)
             trained_model_profile_refine_result_list.append(trained_model_profile_refine_result)
     
-    with open("./eva/results/base_model_results.pkl", "wb") as f:
+    with open(f"./eva/results/{args.DATASET}/{args.base_model_name}/trained_model_results.pkl", "wb") as f:
         pickle.dump({
-            "base_model_no_profile_result_list": base_model_no_profile_result_list,
-            "base_model_profile_result_list": base_model_profile_result_list,
-            "base_model_profile_refine_result_list": base_model_profile_refine_result_list
+            "base_model_no_profile_result_list":base_model_no_profile_result_list,
+            "base_model_profile_result_list":base_model_profile_result_list,
+            "base_model_profile_refine_result_list":base_model_profile_refine_result_list,
+            "trained_model_profile_result_list": trained_model_profile_result_list,
+            "trained_model_profile_refine_result_list": trained_model_profile_refine_result_list
         }, f)
                 
     print("\n" + "="*70)

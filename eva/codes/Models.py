@@ -63,6 +63,16 @@ class Z2SoftProfileLLM_Joint(torch.nn.Module):
         ]
         return self.Tokenizer.apply_chat_template(msg, tokenize=False, add_generation_prompt=False)
 
+    def _chat_prefix_text_only_profile(self,h,u) -> str:
+        msg = [
+            {"role": "system", "content": "You are a recommendation system."},
+            {"role": "user", "content": 
+            u+"For each item, predict how likely the user will purchase it NEXT. "
+            "Output a score from 0-9 where 9=most likely, 0=least likely."},
+        ]
+        return self.Tokenizer.apply_chat_template(msg, tokenize=False, add_generation_prompt=False)
+
+
     def _rows_for_items(self, items: List[str]) -> List[str]:
         return [f"\nCandidate item: {it}, likelihood score (0-9):" for it in items]
 
@@ -213,6 +223,52 @@ class Z2SoftProfileLLM_Joint(torch.nn.Module):
         return torch.cat(all_scores, dim=0)           # [B,K]
        
 
+    def score_joint_text_only_profile(self, H_batch: List[str],  U_batch: List[str],cand_lists: List[List[str]]) -> torch.Tensor:
+        B=len(H_batch)
+        K=10 # Binary classification: 0 indicates a candidate with no relevance to the user, 1 denotes a relevant candidate.
+        
+        self.digit_ids = self._prepare_digit_ids(K)
+
+        # hid = Backbone.config.hidden_size
+        A_texts = [self._chat_prefix_text_only_profile(h,u) for h,u in zip(H_batch,U_batch)]
+        A_tok = self.Tokenizer(A_texts, padding=True, truncation=True, return_tensors="pt").to(self.device)
+        A_emb = self.Backbone.get_input_embeddings()(A_tok["input_ids"])  
+
+        all_scores = []
+        for b in range(B):
+            items = cand_lists[b]
+            rows  = self._rows_for_items(items)
+            row_tok = [ self.Tokenizer(r, add_special_tokens=False, return_tensors="pt").to(self.device) for r in rows ]
+            row_emb = [ self.Backbone.get_input_embeddings()(rt["input_ids"]) for rt in row_tok ] 
+            # row_ranges = [(0,K)] if not chunk_rows else [(i, min(i+chunk_rows,K)) for i in range(0,K,chunk_rows)]
+            # pieces = [his_emb[b:b+1],pre_emb[b:b+1], U_batch[b:b+1],A_emb[b:b+1]]
+            pieces = [A_emb[b:b+1]]
+            slot_pos=[]  
+            # cur_len = pieces[0].size(1) + pieces[1].size(1)+ pieces[2].size(1)+ pieces[3].size(1)
+            cur_len = pieces[0].size(1) 
+            for r in row_emb:
+                pieces.append(r)   # [1, Lr, H]
+                cur_len += r.size(1)
+                slot_pos.append(cur_len-1)      # 
+            # pieces.append(post_emb[b:b+1])
+            inputs_embeds = torch.cat(pieces, dim=1)             # [1, Lblock, H]
+            attn = torch.ones(inputs_embeds.size()[:-1], dtype=torch.long, device=self.device)
+            
+            out = self.Backbone(inputs_embeds=inputs_embeds, attention_mask=attn, output_hidden_states=True)
+            logits = out.logits[0]  # [Lblock, V]
+
+            # 
+            p_list=[]
+            for pos in slot_pos:
+                prob = torch.softmax(logits[pos, :], dim=-1)                    # [V]
+                p_digits = prob.index_select(dim=-1, index=self.digit_ids)      # [K]
+                weights = torch.arange(K, device=self.device, dtype=torch.float32)  # 
+                s = (p_digits * weights).sum() / (K-1)
+                p_list.append(s)
+
+            all_scores.append(torch.stack(p_list).unsqueeze(0))
+        return torch.cat(all_scores, dim=0)           # [B,K]
+       
 
     
 class Stage1_Profile_Module(torch.nn.Module):

@@ -1,7 +1,7 @@
 import os, sys, argparse
 def _bootstrap_visible_device():
     p = argparse.ArgumentParser(add_help=False)
-    p.add_argument("--device_index", type=int, default=7)  
+    p.add_argument("--device_index", type=int, default=4)  
     ns, _ = p.parse_known_args(sys.argv[1:])
 
     os.environ.setdefault("CUDA_DEVICE_ORDER", "PCI_BUS_ID")
@@ -31,13 +31,13 @@ device = torch.device("cuda:0" if torch.cuda.is_available() else "cpu")
 if __name__ == '__main__':
     parser = ArgumentParser() 
     parser.add_argument("--device_index", type=int, default=3)
-    parser.add_argument("--DATASET", type=str, default="game")    
+    parser.add_argument("--DATASET", type=str, default="sports")    
     parser.add_argument("--STAGE1_NUM_VIRTUAL_TOKENS", type=int, default=20)    
     parser.add_argument("--STAGE2_NUM_VIRTUAL_TOKENS", type=int, default=20)    
     parser.add_argument("--STAGE1_ENABLE", action="store_true", default=True, help="Enable Stage 1 (default is False)") 
     parser.add_argument("--STAGE2_ENABLE", action="store_true", default=True, help="Enable Stage 2 (default is False)")     
     parser.add_argument("--TAU", type=float, default=1)  
-    parser.add_argument("--base_model_name", type=str, default="microsoft/Phi-4-mini-instruct")        #meta-llama/Llama-3.2-1B-Instruct,meta-llama/Llama-3.1-8B-Instruct, Qwen/Qwen2.5-1.5B-Instruct,Qwen/Qwen2.5-7B-Instruct,microsoft/Phi-4-mini-instruct
+    parser.add_argument("--base_model_name", type=str, default="Qwen/Qwen2-1.5B-Instruct")        #meta-llama/Llama-3.2-1B-Instruct,meta-llama/Llama-3.1-8B-Instruct, Qwen/Qwen2.5-1.5B-Instruct,Qwen/Qwen2.5-7B-Instruct,microsoft/Phi-4-mini-instruct
     parser.add_argument("--batch_size_stage1", type=int, default=2)
     parser.add_argument("--batch_size_stage2", type=int, default=2)    
     parser.add_argument("--epochs", type=int, default=5) 
@@ -56,9 +56,9 @@ if __name__ == '__main__':
     parser.add_argument("--AT_RATE", type=float, default=1.0) 
     parser.add_argument("--ALPHA_CE", type=float, default=1)  
     parser.add_argument("--LAST", action="store_true", default=True)   
-    parser.add_argument("--seed", type=int, default=1, help="Random seed for reproducibility") # 2
+    parser.add_argument("--seed", type=int, default=68, help="Random seed for reproducibility") # 2
     # parser.add_argument("--method", type=int, default=1) # 2
-    parser.add_argument("--history_len", type=int, default=5)
+    parser.add_argument("--history_len", type=int, default=10)
     args = parser.parse_args()
     #
     set_seed(args.seed)
